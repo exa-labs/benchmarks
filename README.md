@@ -160,7 +160,7 @@ ATLAS until you have access to its gated dataset.
 **RAG** searches once, then answers.
 **Search** grades ranked results directly. **Extract + RAG** answers from a supplied URL.
 
-The eleven primary API presets below each have `scout-`, `rag-` and `search-` variants
+The twelve primary API presets below each have `scout-`, `rag-` and `search-` variants
 (for example, `scout-perplexity-fast`). All provider settings live in
 [`systems.toml`](systems.toml); `uv run bench list` shows the full catalog.
 
@@ -171,9 +171,10 @@ The eleven primary API presets below each have `scout-`, `rag-` and `search-` va
 | Parallel Search | `parallel-turbo`, `parallel-fast`, `parallel-basic`, `parallel-advanced` |
 | Brave LLM Context | `brave-llm-context` |
 | Tavily Search | `tavily-advanced` |
+| TinyFish Search | `tinyfish-web` |
 
 URL extraction supports Exa, Parallel and Claude. Set the corresponding `PERPLEXITY_API_KEY`,
-`PARALLEL_API_KEY`, `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY` or `ANTHROPIC_API_KEY` when using them.
+`PARALLEL_API_KEY`, `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`, `TINYFISH_API_KEY` or `ANTHROPIC_API_KEY` when using them.
 
 Tavily uses advanced search with 10 results by default, returning provider snippets
 and publication dates. It requests no generated answer or full-page extraction.
