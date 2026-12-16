@@ -66,6 +66,9 @@ provider = "brave"
 provider = "tavily"
 search_depth = "advanced"
 
+[searchers.tinyfish-web]
+provider = "tinyfish"
+
 [systems.scout-exa-instant-highlights]
 kind = "scout"
 searcher = "exa-instant-highlights"
@@ -269,6 +272,18 @@ searcher = "exa-company"
 [systems.rag-exa-webcode]
 kind = "rag"
 searcher = "exa-webcode"
+
+[systems.scout-tinyfish-web]
+kind = "scout"
+searcher = "tinyfish-web"
+
+[systems.rag-tinyfish-web]
+kind = "rag"
+searcher = "tinyfish-web"
+
+[systems.search-tinyfish-web]
+kind = "search"
+searcher = "tinyfish-web"
 
 [systems.extract-rag-exa-extract]
 kind = "extract-rag"

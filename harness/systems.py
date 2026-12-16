@@ -28,6 +28,7 @@ from harness.searchers import (
     PerplexitySearcher,
     Searcher,
     TavilySearcher,
+    TinyFishSearcher,
 )
 from harness.suite import Suite, Task
 from harness.tools import SearchTool
@@ -64,6 +65,8 @@ def build_searcher(provider: str, options: dict[str, Any]) -> Searcher:
         return PerplexitySearcher(**options)
     if provider == "tavily":
         return TavilySearcher(**options)
+    if provider == "tinyfish":
+        return TinyFishSearcher(**options)
     if provider == "claude":
         return ClaudeWebFetchSearcher(**options)
     raise ValueError(f"unknown search provider {provider!r}")

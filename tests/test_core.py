@@ -49,6 +49,7 @@ from harness.searchers import (
     SearchResponse,
     SearchResult,
     TavilySearcher,
+    TinyFishSearcher,
 )
 from harness.suite import Grade, Suite, Task
 from harness.systems import Catalog, System
@@ -1393,3 +1394,57 @@ async def test_migrated_suites_execute_through_real_runner(
     assert summary["graded"] == 1 and summary["failed"] == 0
     assert suite.primary_metric in summary["metrics"]
     assert (runner.run_dir / "summary.json").exists()
+
+
+async def test_tinyfish_request_and_response():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url.copy_with(query=None))
+        seen["params"] = dict(request.url.params)
+        seen["key"] = request.headers["X-API-Key"]
+        return httpx.Response(
+            200,
+            json={
+                "query": "question",
+                "results": [
+                    {"position": 1, "site_name": "a.com", "title": "A", "url": "https://a", "snippet": "s1"},
+                    {"position": 2, "title": "B", "url": "https://b", "snippet": "s2", "date": "2026-01-01"},
+                    {"position": 3, "title": "C", "url": "https://c", "snippet": "s3"},
+                ],
+                "total_results": 3,
+                "page": 0,
+            },
+        )
+
+    searcher = TinyFishSearcher(api_key="k")
+    await searcher.close()
+    searcher._client = mock_client(handler)
+    try:
+        response = await searcher.run("question", 2, objective="find the answer")
+    finally:
+        await searcher.close()
+    assert seen == {
+        "url": "https://api.search.tinyfish.ai",
+        "params": {"query": "question", "purpose": "find the answer"},
+        "key": "k",
+    }
+    assert response.cost_usd is None and response.queries == ["question"]
+    assert [row.text for row in response.results] == ["s1", "s2"]
+    assert response.results[0].metadata == {"rank": 0, "site_name": "a.com"}
+    assert response.results[1].metadata == {"rank": 1, "published_date": "2026-01-01"}
+
+
+async def test_tinyfish_retries_then_raises():
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(503, text="busy")
+
+    searcher = TinyFishSearcher(api_key="k", max_attempts=1)
+    await searcher.close()
+    searcher._client = mock_client(handler)
+    with pytest.raises(httpx.HTTPStatusError):
+        await searcher.run("q")
+    assert len(calls) == 1

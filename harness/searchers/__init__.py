@@ -5,6 +5,7 @@ from .exa import ExaSearcher
 from .parallel import ParallelSearcher
 from .perplexity import PerplexitySearcher
 from .tavily import TavilySearcher
+from .tinyfish import TinyFishSearcher
 
 __all__ = [
     "BraveSearcher",
@@ -16,4 +17,5 @@ __all__ = [
     "SearchResult",
     "Searcher",
     "TavilySearcher",
+    "TinyFishSearcher",
 ]
