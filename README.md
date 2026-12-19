@@ -209,6 +209,12 @@ uv run bench run --suite publication --system search-exa-publication --output re
 uv run bench summary results/runs/<run-directory> --output results/publication.json
 ```
 
+Runs with different `--limit` or `--split` values can share a task cache.
+`bench summary` uses the ordered `task_ids` from the last completed run's
+local `summary.json` and reads current task artifacts. The IDs are omitted
+from `--output` exports. Older directories without saved IDs still use all
+cached tasks in the suite. Use a distinct `--run-suffix` to keep runs separate.
+
 Intervals use 10,000 task resamples (seed 0); the primary metric also reports
 failures as zero. They measure task-sampling uncertainty, not variation between
 repeated model runs. See [`harness/statistics.py`](harness/statistics.py).

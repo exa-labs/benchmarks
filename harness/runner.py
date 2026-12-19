@@ -8,7 +8,7 @@ Layout of a run directory::
             result.json          the system's answer, evidence, costs and trajectory
             grade.json           scores, grader details and judge cost
             error.json           the last failure, when every attempt failed
-        summary.json             aggregate metrics and cost
+        summary.json             aggregate metrics, cost and ordered task IDs
 
 The hash covers the resolved system spec, the suite revision and the judge
 model, so rerunning the same command resumes: tasks with a ``grade.json`` are
@@ -231,7 +231,8 @@ class Runner:
         finally:
             await system.close()
         summary = summarize(self.suite, list(outcomes), self.config)
-        write_json(self.run_dir / "summary.json", summary)
+        # Commit membership and metrics together, keeping --output free of task IDs.
+        write_json(self.run_dir / "summary.json", {**summary, "task_ids": [t.id for t in tasks]})
         return summary
 
     async def _run_task(self, system: RunnableSystem, task: Task) -> TaskOutcome:
