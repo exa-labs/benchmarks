@@ -218,9 +218,26 @@ def cmd_summary(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir)
     config = read_json(run_dir / "config.json")
     suite = get_suite(config["suite"])
-    tasks = [t for t in suite.load() if (run_dir / "tasks" / safe_name(t.id)).exists()]
+    path = run_dir / "summary.json"
+    previous = read_json(path) if path.exists() else {}
+    selection = {}
+    if "task_ids" in previous:
+        ids = previous["task_ids"]
+        by_id = {task.id: task for task in suite.load()}
+        if (
+            not isinstance(ids, list)
+            or len(ids) != previous.get("tasks")
+            or any(not isinstance(task_id, str) or task_id not in by_id for task_id in ids)
+            or len(set(ids)) != len(ids)
+        ):
+            raise ValueError(f"Saved task selection does not match {suite.name}")
+        tasks = [by_id[task_id] for task_id in ids]
+        selection["task_ids"] = ids
+    else:
+        # Older runs only recorded task directories. Keep their cumulative behavior.
+        tasks = [t for t in suite.load() if (run_dir / "tasks" / safe_name(t.id)).exists()]
     summary = summarize(suite, load_summary_outcomes(run_dir, suite, tasks), config)
-    write_json(run_dir / "summary.json", summary)
+    write_json(path, {**summary, **selection})
     if args.output:
         write_json(Path(args.output), [summary])
     print_summary(summary)

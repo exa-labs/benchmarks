@@ -1086,6 +1086,83 @@ async def test_summary_cli_exports_intervals_from_saved_artifacts(tmp_path, monk
     assert "95% CI" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("indices", [(0,), (1, 2), (2, 0)])
+async def test_summary_rebuilds_only_last_selection(tmp_path, monkeypatch, indices):
+    # A full run and a later --limit or split share the same resumable directory.
+    runner = make_runner(tmp_path, EchoSystem(fail={"p1"}))
+    tasks = runner.suite.load()
+    await runner.run(tasks)
+    system = EchoSystem(fail={"p1"})
+    resumed = make_runner(tmp_path, system)
+    original = await resumed.run([tasks[i] for i in indices])
+    assert system.calls == (resumed.max_attempts if 1 in indices else 0)
+    monkeypatch.setattr(cli, "get_suite", lambda _: runner.suite)
+    output = tmp_path / "export.json"
+    args = cli.build_parser().parse_args(["summary", str(runner.run_dir), "-o", str(output)])
+    for _ in range(2):
+        assert cli.cmd_summary(args) == 0
+        [exported] = json.loads(output.read_text())
+        saved = json.loads((runner.run_dir / "summary.json").read_text())
+        assert saved["task_ids"] == [tasks[i].id for i in indices]
+        assert "task_ids" not in exported
+        assert exported["tasks"] == len(indices)
+        assert exported == {**original, "updated_at": exported["updated_at"]}
+
+
+@pytest.mark.parametrize("has_summary", [True, False])
+async def test_summary_legacy_directory_without_selection(tmp_path, monkeypatch, has_summary):
+    runner = make_runner(tmp_path, EchoSystem())
+    original = await runner.run(runner.suite.load()[1:])
+    path = runner.run_dir / "summary.json"
+    if has_summary:
+        path.write_text(json.dumps(original))
+    else:
+        path.unlink()
+    monkeypatch.setattr(cli, "get_suite", lambda _: runner.suite)
+    args = cli.build_parser().parse_args(["summary", str(runner.run_dir)])
+    assert cli.cmd_summary(args) == 0
+    rebuilt = json.loads(path.read_text())
+    assert rebuilt["graded"] == 2
+    assert "task_ids" not in rebuilt
+
+
+@pytest.mark.parametrize("ids", [["t/0", "missing"], ["t/0", "t/0"], ["t/0"], None])
+async def test_summary_rejects_invalid_selection(tmp_path, monkeypatch, ids):
+    runner = make_runner(tmp_path, EchoSystem())
+    original = await runner.run(runner.suite.load()[:2])
+    path = runner.run_dir / "summary.json"
+    saved = json.dumps({**original, "task_ids": ids})
+    path.write_text(saved)
+    monkeypatch.setattr(cli, "get_suite", lambda _: runner.suite)
+    args = cli.build_parser().parse_args(["summary", str(runner.run_dir)])
+    with pytest.raises(ValueError, match="selection"):
+        cli.cmd_summary(args)
+    assert path.read_text() == saved
+
+
+async def test_interrupted_summary_keeps_previous_selection(tmp_path, monkeypatch):
+    runner = make_runner(tmp_path, EchoSystem())
+    tasks = runner.suite.load()
+    await runner.run(tasks)
+    previous = await runner.run(tasks[:1])
+    target = runner.run_dir / "summary.json"
+    replace = type(target).replace
+
+    def interrupt(path, dest):
+        if dest == target:
+            raise OSError("interrupted")
+        return replace(path, dest)
+
+    with monkeypatch.context() as m:
+        m.setattr(type(target), "replace", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            await runner.run(tasks[1:])
+    monkeypatch.setattr(cli, "get_suite", lambda _: runner.suite)
+    args = cli.build_parser().parse_args(["summary", str(runner.run_dir)])
+    assert cli.cmd_summary(args) == 0
+    assert json.loads(target.read_text())["tasks"] == previous["tasks"]
+
+
 def test_run_directory_changes_with_the_spec(tmp_path):
     catalog = Catalog.load()
     a = Runner(
