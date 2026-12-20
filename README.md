@@ -213,6 +213,26 @@ Intervals use 10,000 task resamples (seed 0); the primary metric also reports
 failures as zero. They measure task-sampling uncertainty, not variation between
 repeated model runs. See [`harness/statistics.py`](harness/statistics.py).
 
+### Reading Scout traces
+
+In a saved Scout result, each local search record in `tool_history` has a
+one-based `round`. Parallel searches can share a round. When Scout drops old
+exchanges to fit the context window, `context_truncation_rounds` lists how
+many research rounds had completed at each drop, oldest exchange first.
+For a search in round `r`, check entry `r - 1` (zero-based). A value of `r`
+means the result was dropped before the next successful generation. A larger
+value means it survived at least one successful generation. If the list has
+fewer than `r` entries, the result was retained through the end of the run.
+The list is omitted when no exchanges were dropped. Older traces lack this
+timing information.
+
+For example, `[2, 2]` means Scout dropped the first two exchanges while
+retrying after round 2. Round 1's search results were in the input to round 2.
+Round 2's results never reached a successful follow-up request. A search
+returned alongside a successful submission also has no follow-up request.
+These fields describe local tool messages only. They cannot establish how a
+model used evidence or what a hosted search provider showed it.
+
 ## Repository Layout
 
 ```text
