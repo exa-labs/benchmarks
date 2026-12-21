@@ -558,6 +558,91 @@ async def test_context_overflow_drops_oldest_exchange():
     assert [m["role"] for m in retried] == ["system", "user"]
 
 
+@pytest.mark.parametrize("overflow_at", [1, 2])
+async def test_scout_records_when_search_context_was_dropped(overflow_at):
+    script = [
+        gen(calls=[call("search", {"query": "first"}, "c1")]),
+        gen(calls=[call("search", {"query": "second"}, "c2")]),
+        gen(calls=[submit("ok")]),
+    ]
+    script.insert(overflow_at, ContextWindowExceeded("too long"))
+    loop, client, _ = scout(script)
+    result = await loop.run("q")
+    # Both paths have identical retained messages. Only the second path includes
+    # the first result in a generation that succeeded before the overflow.
+    accepted = [r for i, r in enumerate(client.requests) if i != overflow_at]
+    assert any(m.get("tool_call_id") == "c1" for m in accepted[1]["messages"]) == (overflow_at == 2)
+    assert all(m.get("tool_call_id") != "c1" for m in result.messages)
+    assert result.context_truncations == 1
+    assert result.to_dict()["context_truncation_rounds"] == [overflow_at]
+
+
+async def test_scout_records_multiple_drops_during_synthesis():
+    loop, _, _ = scout(
+        [
+            gen(calls=[call("search", {"query": "first"}, "c1")]),
+            gen(calls=[call("search", {"query": "second"}, "c2")]),
+            ContextWindowExceeded("too long"),
+            ContextWindowExceeded("still too long"),
+            gen("ok"),
+        ],
+        max_rounds=2,
+    )
+    result = await loop.run("q")
+    assert result.answer == "ok"
+    assert result.context_truncations == 2
+    assert result.to_dict()["context_truncation_rounds"] == [2, 2]
+    assert result.messages[-2]["content"] == FINAL_SYNTHESIS_PROMPT
+
+
+@pytest.mark.parametrize("widths", [(2, 1), (1, 2)])
+async def test_parallel_search_rounds_survive_truncation(widths):
+    queries = ["a", "b", "c"]
+    script = []
+    for width in widths:
+        calls = [call("search", {"query": q}, q) for q in queries[:width]]
+        queries = queries[width:]
+        script.append(gen(calls=calls))
+    script.extend(
+        [ContextWindowExceeded("long"), ContextWindowExceeded("long"), gen(calls=[submit("ok")])]
+    )
+    loop, client, _ = scout(script)
+    result = await loop.run("q")
+    assert result.context_truncation_rounds == [2, 2]
+    assert [r["query"] for r in result.tool_history] == ["a", "b", "c"]
+    assert [r["round"] for r in result.tool_history] == [1] * widths[0] + [2] * widths[1]
+    # Only a first-round result can appear in the second successful request.
+    seen = [m.get("tool_call_id") for m in client.requests[1]["messages"]]
+    assert ("b" in seen) == (result.tool_history[1]["round"] == 1)
+
+
+async def test_search_round_after_failed_tool_and_cost_limit():
+    loop, client, _ = scout(
+        [
+            gen(calls=[ToolCall("bad", "search", "{")]),
+            gen(calls=[call("search", {"query": "a"}, "a"), call("search", {"query": "b"}, "b")]),
+            ContextWindowExceeded("too long"),
+            gen("partial"),
+        ],
+        max_cost_usd=0.006,
+    )
+    result = await loop.run("q")
+    assert result.stop_reason is StopReason.MAX_COST
+    assert [e["id"] for e in result.tool_errors] == ["bad", "b"]
+    assert [(r["query"], r["round"]) for r in result.tool_history] == [("a", 2)]
+    assert result.context_truncation_rounds == [2]
+    assert any(m.get("tool_call_id") == "a" for m in client.requests[-1]["messages"])
+
+
+async def test_search_in_submission_round_has_no_followup_request():
+    loop, client, _ = scout(
+        [gen("thinking"), gen(calls=[call("search", {"query": "a"}), submit("ok")])]
+    )
+    result = await loop.run("q")
+    assert result.tool_history[0]["round"] == result.rounds == len(client.requests) == 2
+    assert "context_truncation_rounds" not in result.to_dict()
+
+
 def test_truncation_keeps_tool_pairs_together():
     messages = [
         {"role": "system", "content": "s"},
@@ -582,6 +667,7 @@ async def test_search_budget_caps_queries():
     result = await loop.run("q")
     assert [c["query"] for c in searcher.calls] == ["a"]
     assert result.stop_reason is StopReason.MAX_SEARCHES
+    assert [(r["query"], r["round"]) for r in result.tool_history] == [("a", 1)]
 
 
 async def test_timeout_forces_synthesis():
@@ -592,6 +678,7 @@ async def test_timeout_forces_synthesis():
     )
     result = await loop.run("q")
     assert result.stop_reason is StopReason.TIMEOUT and result.answer == "partial"
+    assert result.tool_history == []
 
 
 async def test_budget_warning_is_sent_once():
@@ -622,6 +709,7 @@ async def test_hosted_search_is_accounted_and_continued():
     loop = Scout(ScoutConfig(model=client.model), hosted_web_search={}, client=client)
     result = await loop.run("q")
     assert result.num_searches == 2 and result.search_cost_usd == pytest.approx(0.02)
+    assert "round" not in result.tool_history[0]
     assert client.requests[1]["messages"][-1]["content"] == HOSTED_SEARCH_CONTINUATION
     assert (
         client.requests[0]["hosted_web_search"] == {} and result.citations[0]["url"] == "https://h"

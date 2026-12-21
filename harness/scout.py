@@ -155,6 +155,9 @@ class ScoutResult:
     tool_errors: list[dict[str, str]] = field(default_factory=list)
     context_truncations: int = 0
     no_tool_nudges: int = 0
+    # Completed research rounds at each eviction, oldest exchange first.
+    # Repeated values mean multiple drops while retrying the same generation.
+    context_truncation_rounds: list[int] = field(default_factory=list)
 
     @property
     def total_cost_usd(self) -> float:
@@ -167,6 +170,8 @@ class ScoutResult:
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
+        if not self.context_truncation_rounds:
+            data.pop("context_truncation_rounds")
         data["stop_reason"] = self.stop_reason.value
         data["total_cost_usd"] = self.total_cost_usd
         data["degraded"] = self.degraded
@@ -292,7 +297,7 @@ class _Trajectory:
         self.tool_history: list[dict[str, Any]] = []
         self.evidence: list[dict[str, Any]] = []
         self.tool_errors: list[dict[str, str]] = []
-        self.context_truncations = 0
+        self.context_truncation_rounds: list[int] = []
         self.no_tool_nudges = 0
         self.budget_warning_sent = False
 
@@ -313,7 +318,8 @@ class _Trajectory:
         self.queries_used += outcome.queries_used
         self.search_cost += outcome.cost_usd
         self.cost_known = self.cost_known and outcome.cost_known
-        self.tool_history.extend(outcome.records)
+        # Several searches can share a round, and some rounds have no tools.
+        self.tool_history.extend({**record, "round": self.rounds} for record in outcome.records)
         self.evidence.extend(outcome.evidence)
         self.messages.append({"role": "tool", "tool_call_id": call.id, "content": outcome.content})
         if outcome.error:
@@ -452,7 +458,7 @@ class Scout:
                 ):
                     truncated.append(last)
                 run.messages[:] = truncated
-                run.context_truncations += 1
+                run.context_truncation_rounds.append(run.rounds)
 
     def _record_hosted_search(self, run: _Trajectory, generation: Generation) -> bool:
         """Account for provider-executed searches; return whether any happened."""
@@ -630,6 +636,7 @@ class Scout:
             messages=run.messages,
             tool_history=run.tool_history,
             tool_errors=run.tool_errors,
-            context_truncations=run.context_truncations,
+            context_truncations=len(run.context_truncation_rounds),
+            context_truncation_rounds=run.context_truncation_rounds,
             no_tool_nudges=run.no_tool_nudges,
         )
