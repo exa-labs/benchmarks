@@ -49,6 +49,7 @@ from harness.searchers import (
     SearchResponse,
     SearchResult,
     TavilySearcher,
+    TinyFishSearcher,
 )
 from harness.suite import Grade, Suite, Task
 from harness.systems import Catalog, System
@@ -950,6 +951,7 @@ async def test_every_catalog_system_builds(monkeypatch):
         "PARALLEL_API_KEY",
         "PERPLEXITY_API_KEY",
         "TAVILY_API_KEY",
+        "TINYFISH_API_KEY",
     ):
         monkeypatch.setenv(name, "test")
     catalog = Catalog.load()
@@ -1149,6 +1151,7 @@ def test_scout_catalog_contains_exactly_the_requested_api_presets():
         "parallel-advanced",
         "brave-llm-context",
         "tavily-advanced",
+        "tinyfish-web",
     }
 
 
@@ -1393,3 +1396,99 @@ async def test_migrated_suites_execute_through_real_runner(
     assert summary["graded"] == 1 and summary["failed"] == 0
     assert suite.primary_metric in summary["metrics"]
     assert (runner.run_dir / "summary.json").exists()
+
+
+async def test_tinyfish_request_and_response():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url.copy_with(query=None))
+        seen["params"] = dict(request.url.params)
+        seen["key"] = request.headers["X-API-Key"]
+        return httpx.Response(
+            200,
+            json={
+                "query": "question",
+                "results": [
+                    {
+                        "position": 1,
+                        "site_name": "a.com",
+                        "title": "A",
+                        "url": "https://a",
+                        "snippet": "s1",
+                    },
+                    {
+                        "position": 2,
+                        "title": "B",
+                        "url": "https://b",
+                        "snippet": "s2",
+                        "date": "2026-01-01",
+                    },
+                    {"position": 3, "title": "C", "url": "https://c", "snippet": "s3"},
+                ],
+                "total_results": 3,
+                "page": 0,
+            },
+        )
+
+    searcher = TinyFishSearcher(api_key="k")
+    await searcher.close()
+    searcher._client = mock_client(handler)
+    try:
+        response = await searcher.run("question", 2)
+    finally:
+        await searcher.close()
+    assert seen == {
+        "url": "https://api.search.tinyfish.ai",
+        "params": {"query": "question"},
+        "key": "k",
+    }
+    assert response.cost_usd is None and response.queries == ["question"]
+    assert [row.text for row in response.results] == ["s1", "s2"]
+    assert response.results[0].metadata == {"rank": 0, "site_name": "a.com"}
+    assert response.results[1].metadata == {"rank": 1, "published_date": "2026-01-01"}
+
+
+@pytest.mark.parametrize("failure", [429, 503, httpx.ReadTimeout, httpx.ConnectError])
+async def test_tinyfish_retries_transient_errors(monkeypatch, failure):
+    attempts = []
+
+    def handler(request):
+        attempts.append(request)
+        if len(attempts) > 1:
+            return httpx.Response(200, json={"results": []})
+        if isinstance(failure, int):
+            return httpx.Response(failure)
+        raise failure("boom", request=request)
+
+    async def no_sleep(_):
+        pass
+
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    searcher = TinyFishSearcher(api_key="k", max_attempts=2)
+    await searcher.close()
+    searcher._client = mock_client(handler)
+    try:
+        assert await searcher.search("q") == []
+    finally:
+        await searcher.close()
+    assert len(attempts) == 2
+
+
+@pytest.mark.parametrize("status,max_attempts", [(401, 3), (503, 1)])
+async def test_tinyfish_propagates_api_errors(status, max_attempts):
+    attempts = []
+
+    def handler(request):
+        attempts.append(request)
+        return httpx.Response(status)
+
+    searcher = TinyFishSearcher(api_key="k", max_attempts=max_attempts)
+    await searcher.close()
+    searcher._client = mock_client(handler)
+    try:
+        with pytest.raises(httpx.HTTPStatusError):
+            await searcher.run("q")
+    finally:
+        await searcher.close()
+    assert len(attempts) == 1
