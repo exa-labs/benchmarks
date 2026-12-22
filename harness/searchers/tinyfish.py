@@ -2,8 +2,7 @@
 
 GET https://api.search.tinyfish.ai with an ``X-API-Key`` header. The API returns
 up to 10 ranked results with title, URL and snippet and takes no count
-parameter, so results are sliced to ``num_results``. ``objective`` is sent as
-TinyFish's optional ``purpose`` field. Cost is left unknown.
+parameter, so results are sliced to ``num_results``. Cost is left unknown.
 
 API reference: https://docs.tinyfish.ai/tinysearch/api/search
 """
@@ -18,7 +17,7 @@ import httpx
 from .base import Searcher, SearchResponse, SearchResult
 
 TINYFISH_SEARCH_URL = "https://api.search.tinyfish.ai"
-# The API rejects query and purpose over 2,000 characters.
+# The API rejects queries over 2,000 characters.
 _MAX_CHARS = 2000
 _RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 
@@ -61,11 +60,8 @@ class TinyFishSearcher(Searcher):
         self.tinyfish_args = tinyfish_args
         self._client = httpx.AsyncClient(timeout=timeout)
 
-    def search_params(self, query: str, objective: str | None = None) -> dict[str, Any]:
-        params: dict[str, Any] = {"query": query[:_MAX_CHARS], **self.tinyfish_args}
-        if objective and objective.strip():
-            params["purpose"] = objective.strip()[:_MAX_CHARS]
-        return params
+    def search_params(self, query: str) -> dict[str, Any]:
+        return {"query": query[:_MAX_CHARS], **self.tinyfish_args}
 
     async def search(self, query: str, num_results: int = 10) -> list[SearchResult]:
         return (await self.run(query, num_results)).results
@@ -78,9 +74,9 @@ class TinyFishSearcher(Searcher):
         objective: str | None = None,
         search_queries: list[str] | None = None,
     ) -> SearchResponse:
-        del search_queries
+        del objective, search_queries
         start = time.perf_counter()
-        params = self.search_params(query, objective)
+        params = self.search_params(query)
         data = await self._request_with_retry(params)
         return SearchResponse(
             results=parse_results(data)[:num_results],
@@ -96,7 +92,15 @@ class TinyFishSearcher(Searcher):
             "X-TF-Client-Name": "exa-benchmarks",
         }
         for attempt in range(self.max_attempts):
-            response = await self._client.get(TINYFISH_SEARCH_URL, headers=headers, params=params)
+            try:
+                response = await self._client.get(
+                    TINYFISH_SEARCH_URL, headers=headers, params=params
+                )
+            except (httpx.TimeoutException, httpx.TransportError):
+                if attempt == self.max_attempts - 1:
+                    raise
+                await asyncio.sleep(2**attempt)
+                continue
             if response.is_success:
                 return response.json()
             if response.status_code in _RETRY_STATUSES and attempt < self.max_attempts - 1:
