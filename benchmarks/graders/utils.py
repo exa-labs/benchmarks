@@ -1,24 +1,29 @@
 import re
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 
 def normalize_url(url: str) -> str:
-    """Normalize URL for comparison by removing protocol, www, and trailing slashes."""
+    """Return the lowercase host and path, allowing bare domains and protocol-relative URLs."""
     if not url:
         return ""
-    parsed = urlparse(url.lower())
-    domain = parsed.netloc or parsed.path
-    domain = re.sub(r"^www\.", "", domain)
-    path = parsed.path.rstrip("/") if parsed.netloc else ""
-    return f"{domain}{path}".rstrip("/")
+    url = url.strip().lower()
+    if not re.match(r"^(?:[a-z][a-z0-9+.-]*:)?//", url):
+        url = "//" + url
+    try:
+        parsed = urlsplit(url)
+        _ = parsed.port  # urlsplit defers validation of the port until access.
+        host = (parsed.hostname or "").removeprefix("www.").removesuffix(".")
+    except ValueError:
+        return ""
+    if parsed.scheme not in ("", "http", "https") or not all(host.split(".")):
+        return ""
+    return host + parsed.path.rstrip("/")
 
 
 def url_matches(result_url: str, gold_url: str) -> bool:
-    """Check if result URL matches or contains the gold URL."""
-    result_normalized = normalize_url(result_url)
-    gold_normalized = normalize_url(gold_url)
-
-    if not result_normalized or not gold_normalized:
+    """Match the gold site or its subdomains, respecting any gold path prefix."""
+    host, _, path = normalize_url(result_url).partition("/")
+    gold_host, _, gold_path = normalize_url(gold_url).partition("/")
+    if not gold_host or not (host == gold_host or host.endswith("." + gold_host)):
         return False
-
-    return gold_normalized in result_normalized or result_normalized in gold_normalized
+    return not gold_path or path == gold_path or path.startswith(gold_path + "/")

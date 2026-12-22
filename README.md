@@ -160,6 +160,10 @@ ATLAS until you have access to its gated dataset.
 **RAG** searches once, then answers.
 **Search** grades ranked results directly. **Extract + RAG** answers from a supplied URL.
 
+For company retrieval queries with a known homepage, the grader accepts pages on the
+company host and its subdomains. A third-party URL mentioning the domain in its path
+does not count. This rule starts a new run directory for company retrieval (grader v3).
+
 The eleven primary API presets below each have `scout-`, `rag-` and `search-` variants
 (for example, `scout-perplexity-fast`). All provider settings live in
 [`systems.toml`](systems.toml); `uv run bench list` shows the full catalog.
