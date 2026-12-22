@@ -72,6 +72,10 @@ def test_registry_lists_every_suite_with_a_revision() -> None:
     for name in list_suites():
         suite = get_suite(name)
         assert suite.name == name
+        if name in {"publication", "publication-tot"}:
+            assert suite.primary_metric == "recall_at_10"
+            assert suite.revision.endswith("+grader-v3")
+            continue
         assert suite.primary_metric
         assert suite.revision.endswith(("+grader-v1", "+grader-v2"))
     with pytest.raises(ValueError, match="unknown suite"):
@@ -567,6 +571,61 @@ async def test_publication_grades_url_only_match_at_rank_two():
         "mrr": 0.5,
         "precision": 0.5,
     }
+
+
+@pytest.mark.parametrize("suite_name", ["publication", "publication-tot"])
+@pytest.mark.parametrize(
+    ("doi", "url"),
+    [
+        ("10.1234/abc", "https://doi.org/10.1234/ABC?utm_source=search#abstract"),
+        ("10.1234/abc", "https://dx.doi.org/10.1234/abc#abstract"),
+        ("10.1234/a[b];2", "https://doi.org/10.1234/a%5Bb%5D%3B2"),
+        ("10.1234/a<1>y;2", "https://doi.org/10.1234/a<1>y;2"),
+        ("10.1234/a?b#c", "https://doi.org/10.1234/a%3Fb%23c#abstract"),
+        ("10.1234/a(1)", "https://doi.org/10.1234/a(1)"),
+        ("10.1234/abc", "https://api.crossref.org/works/10.1234%2Fabc"),
+        ("10.1234/abc", "https://publisher.example/article?id=10.1234%2Fabc&lang=en"),
+        ("10.1234/abc", "https://publisher.example/doi/abs/10.1234/abc?ref=search"),
+        ("10.1234/a+b", "https://publisher.example/article?doi=10.1234%2Fa%2Bb"),
+        ("10.1234/a+b", "https://doi.org/10.1234/a+b?ref=link"),
+    ],
+)
+async def test_publication_matches_doi_links(suite_name, doi, url):
+    grade = await get_suite(suite_name).grade_result(
+        Task("pub", "question", {"doi": doi}), {"results": [{"url": url}]}, FakeJudge()
+    )
+    assert grade.scores["recall_at_1"] == 1
+    assert grade.details["results"][0]["match_method"] == "doi"
+
+
+async def test_publication_does_not_credit_partial_or_unrelated_resolver_dois():
+    urls = [
+        "https://doi.org/10.1234/abc;2",
+        "https://doi.org/10.1234/other?ref=10.1234/abc",
+        "https://api.crossref.org/works/10.1234%252Fabc",
+        "https://publisher.example/doi/10.1234/abc;2?doi=10.1234/abc",
+        "https://[invalid",
+        "https://doi.org/10.1234/abc#full",
+    ]
+    grade = await get_suite("publication").grade_result(
+        Task("pub", "question", {"doi": "10.1234/abc"}),
+        {"results": [{"url": url} for url in urls]},
+        FakeJudge(),
+    )
+    assert [r["is_match"] for r in grade.details["results"]] == [0, 0, 0, 0, 0, 1]
+    assert grade.scores["mrr"] == 1 / 6
+
+
+async def test_publication_keeps_other_identity_evidence():
+    task = Task("pub", "question", {"doi": "10.1234/abc", "title": "An example paper"})
+    rows = [
+        {"url": "https://publisher.example/papers/10.1234/abc"},
+        {"url": "https://[invalid", "metadata": {"doi": "10.1234/abc"}},
+        {"text": "See DOI 10.1234/abc."},
+        {"url": "https://doi.org/10.1234/other", "title": "An example paper"},
+    ]
+    grade = await get_suite("publication").grade_result(task, {"results": rows}, FakeJudge())
+    assert [r["match_method"] for r in grade.details["results"]] == ["doi", "doi", "doi", "title"]
 
 
 async def test_people_uses_shared_injected_judge():
