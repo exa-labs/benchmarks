@@ -41,12 +41,13 @@ def result_rows(result: dict[str, Any]) -> list[SearchResult]:
 
 
 class LocalSuite(Suite):
+    grader_version = 2
     dataset: str
     track: str | None = None
 
     @property
     def revision(self) -> str:
-        return f"{loaders.local_revision(self.dataset)}+grader-v2"
+        return f"{loaders.local_revision(self.dataset)}+grader-v{self.grader_version}"
 
     def load(self) -> list[Task]:
         return loaders.load_local(self.dataset, self.track)
@@ -90,6 +91,7 @@ class People(RetrievalSuite):
 
 
 class CompanyRetrieval(RetrievalSuite):
+    grader_version = 3
     name = "company-retrieval"
     dataset = "company"
     track = "retrieval"

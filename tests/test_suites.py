@@ -19,6 +19,7 @@ from benchmarks import (
     list_suites,
     widesearch,
 )
+from benchmarks.graders import url_matches
 from benchmarks.graders.atlas import normalize as atlas_normalize
 from benchmarks.graders.base import JudgeSpend
 from data import loaders
@@ -73,7 +74,10 @@ def test_registry_lists_every_suite_with_a_revision() -> None:
         suite = get_suite(name)
         assert suite.name == name
         assert suite.primary_metric
-        assert suite.revision.endswith(("+grader-v1", "+grader-v2"))
+        if name == "company-retrieval":
+            assert suite.revision.endswith("+grader-v3")
+        else:
+            assert suite.revision.endswith(("+grader-v1", "+grader-v2"))
     with pytest.raises(ValueError, match="unknown suite"):
         get_suite("nope")
 
@@ -588,6 +592,57 @@ async def test_company_homepage_matches_without_judge():
         task, {"results": [{"url": "https://exa.ai/about"}]}, FakeJudge()
     )
     assert grade.scores["recall_at_1"] == 1
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        ("https://EXA.ai/about?lang=en#team", True),
+        ("www.exa.ai/", True),
+        ("exa.ai/?next=https://example.org", True),
+        ("https://other.example/?next=https://exa.ai", False),
+        ("https://exa.ai:invalid", False),
+        ("https://docs..exa.ai", False),
+        ("ftp://exa.ai", False),
+        ("//docs.exa.ai:443/start", True),
+        ("https://www.exa.ai./", True),
+        ("https://notexa.ai", False),
+        ("https://exa.ai.example.org", False),
+        ("https://directory.example/company/exa.ai", False),
+        ("https://exa.ai@directory.example/", False),
+        ("https://ai", False),
+        ("https://[invalid", False),
+        ("/exa.ai", False),
+        ("", False),
+    ],
+)
+def test_company_homepage_matches_host_labels(result, expected):
+    assert url_matches(result, "https://www.exa.ai/") is expected
+
+
+def test_company_homepage_respects_path_segments():
+    gold = "example.org/company"
+    assert url_matches("https://example.org/company/contact", gold)
+    assert not url_matches("https://example.org/company-news", gold)
+    assert not url_matches("https://example.org", gold)
+    assert not url_matches("https://example.org", "")
+
+
+async def test_company_homepage_rank_ignores_third_party_mentions():
+    task = Task("c", "find exa", None, {"gold_company_homepage": "https://exa.ai"})
+    urls = ["https://directory.example/company/exa.ai", "https://docs.exa.ai/start"]
+    judge = FakeJudge()
+    grade = await get_suite("company-retrieval").grade_result(
+        task, {"results": [{"url": url} for url in urls]}, judge
+    )
+    assert grade.scores == {
+        "recall_at_1": 0,
+        "recall_at_5": 1,
+        "recall_at_10": 1,
+        "mrr": 0.5,
+        "precision": 0.5,
+    }
+    assert not judge.prompts
 
 
 async def test_company_rag_uses_shared_injected_judge():
