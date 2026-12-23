@@ -616,6 +616,27 @@ async def test_publication_does_not_credit_partial_or_unrelated_resolver_dois():
     assert grade.scores["mrr"] == 1 / 6
 
 
+@pytest.mark.parametrize(
+    ("link", "expected"),
+    [
+        ("article/110.1234/abc", False),
+        ("article/doi:10.1234/abc", True),
+        ("article/doi:10.1234/abc;2", False),
+        ("article?doi=10.1234/other&id=10.1234/abc", False),
+        ("article?id=10.1234/abc&DOI=10.1234/other", False),
+        ("article?id=42&doi=10.1234/abc", True),
+        ("article?doi=10.1234/other&doi=10.1234/abc", False),
+    ],
+)
+async def test_publication_requires_unambiguous_publisher_doi(link, expected):
+    grade = await get_suite("publication").grade_result(
+        Task("pub", "question", {"doi": "10.1234/abc"}),
+        {"results": [{"url": f"https://publisher.example/{link}"}]},
+        FakeJudge(),
+    )
+    assert grade.scores["recall_at_1"] == expected
+
+
 async def test_publication_keeps_other_identity_evidence():
     task = Task("pub", "question", {"doi": "10.1234/abc", "title": "An example paper"})
     rows = [

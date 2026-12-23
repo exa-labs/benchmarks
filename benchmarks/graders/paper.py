@@ -54,7 +54,7 @@ def _extract_dois(*texts: str) -> set[str]:
 
 
 def _url_matches_doi(url: str, doi: str) -> bool:
-    """Compare the complete identifier before falling back to prose-style extraction."""
+    """Compare complete DOI paths or unambiguous publisher query fields."""
     try:
         parsed = urlsplit(url)
     except ValueError:
@@ -65,12 +65,16 @@ def _url_matches_doi(url: str, doi: str) -> bool:
     path = unquote(parsed.path).lower()
     if parsed.hostname in {"doi.org", "dx.doi.org"}:
         return path.removeprefix("/") == doi.lower()
-    if match := re.search(r"(?:^|/)(10\.\d{4,9}/.+)$", path):
+    if match := re.search(r"(?:^|/)(?:doi:)?(10\.\d{4,9}/.+)$", path):
         return match[1] == doi.lower()
-    for key, value in parse_qsl(parsed.query):
-        if key.lower() in {"doi", "id"} and value.lower() == doi.lower():
-            return True
-    return _normalize_doi(doi) in _extract_dois(path)
+
+    # Prefer an explicit DOI over a generic article ID, regardless of field order.
+    fields = parse_qsl(parsed.query)
+    for field in ("doi", "id"):
+        values = {value.lower() for key, value in fields if key.lower() == field}
+        if values:
+            return values == {doi.lower()}
+    return False
 
 
 class PaperRetrievalGrader:
