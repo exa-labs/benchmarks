@@ -71,6 +71,10 @@ def test_registry_lists_every_suite_with_a_revision() -> None:
     ]
     for name in list_suites():
         suite = get_suite(name)
+        if name in {"webcode-rag", "webcode-highlights"}:
+            assert (suite.name, suite.primary_metric) == (name, "grounded")
+            assert suite.revision.endswith("+grader-v3")
+            continue
         assert suite.name == name
         assert suite.primary_metric
         assert suite.revision.endswith(("+grader-v1", "+grader-v2"))
@@ -626,6 +630,52 @@ async def test_webcode_grades_actual_result_citations(name):
     assert grade.scores["citation_precision"] == 0.5
     assert grade.details["answer_source_urls"] == ["https://evidence"]
     assert "https://evidence" in judge.prompts[1][1]
+
+
+@pytest.mark.parametrize("name", ["webcode-rag", "webcode-highlights"])
+@pytest.mark.parametrize(
+    ("verdict", "indices", "expected"),
+    [
+        ("GROUNDED", [2], "UNGROUNDED"),
+        ("PARTIAL", [-1, 0], "UNGROUNDED"),
+        ("GROUNDED", [], "UNGROUNDED"),
+        ("PARTIAL", [2, 1, 1], "PARTIAL"),
+        ("UNGROUNDED", [1], "UNGROUNDED"),
+    ],
+)
+async def test_webcode_grounding_requires_a_valid_source(name, verdict, indices, expected):
+    judge = FakeJudge(
+        {"reasoning": "same answer", "correctness": "CORRECT"},
+        {
+            "evidence": "42",
+            "reasoning": "fixture",
+            "groundedness": verdict,
+            "source_indices": indices,
+        },
+    )
+    citation = {"url": "https://example.org", "title": "one", "text": "42"}
+    grade = await get_suite(name).grade_result(
+        Task("code", "question", "42"), {"answer": "42", "citations": [citation]}, judge
+    )
+    assert grade.scores["score"] == 1
+    assert grade.scores["grounded"] == float(expected != "UNGROUNDED")
+    assert grade.details["groundedness"] == expected
+    assert grade.details["answer_source_urls"] == ([citation["url"]] if 1 in indices else [])
+    assert grade.scores["citation_precision"] == float(1 in indices)
+
+
+@pytest.mark.parametrize("name", ["webcode-rag", "webcode-highlights"])
+async def test_webcode_without_citations_only_judges_correctness(name):
+    judge = FakeJudge({"reasoning": "same answer", "correctness": "CORRECT"})
+    grade = await get_suite(name).grade_result(
+        Task("code", "question", "42"), {"answer": "42", "citations": []}, judge
+    )
+    assert len(judge.prompts) == 1
+    assert grade.scores["score"] == 1
+    assert grade.scores["grounded"] == grade.scores["citation_precision"] == 0
+    assert grade.scores["total_citation_tokens"] == grade.scores["avg_citation_tokens"] == 0
+    assert grade.details["groundedness"] == "UNGROUNDED"
+    assert grade.details["answer_source_urls"] == []
 
 
 def test_webcode_exports_remain_dataset_only():
