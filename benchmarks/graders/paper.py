@@ -13,6 +13,7 @@ identity rather than content format. Grading is fully deterministic (no LLM).
 """
 
 import re
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from harness.searchers import SearchResult
 from harness.suite import Grade
@@ -52,6 +53,30 @@ def _extract_dois(*texts: str) -> set[str]:
     return dois
 
 
+def _url_matches_doi(url: str, doi: str) -> bool:
+    """Compare complete DOI paths or unambiguous publisher query fields."""
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+
+    # Split first so encoded delimiters remain part of the DOI. Crossref can
+    # encode even the slash between the prefix and suffix in /works/ URLs.
+    path = unquote(parsed.path).lower()
+    if parsed.hostname in {"doi.org", "dx.doi.org"}:
+        return path.removeprefix("/") == doi.lower()
+    if match := re.search(r"(?:^|/)(?:doi:)?(10\.\d{4,9}/.+)$", path):
+        return match[1] == doi.lower()
+
+    # Prefer an explicit DOI over a generic article ID, regardless of field order.
+    fields = parse_qsl(parsed.query)
+    for field in ("doi", "id"):
+        values = {value.lower() for key, value in fields if key.lower() == field}
+        if values:
+            return values == {doi.lower()}
+    return False
+
+
 class PaperRetrievalGrader:
     """Deterministic publication-identity matcher for a single search result.
 
@@ -76,10 +101,10 @@ class PaperRetrievalGrader:
         explicit_doi = str(result.metadata.get("doi", "")) if result.metadata else ""
 
         if gold_doi:
-            cand = _extract_dois(explicit_doi, url, text)
+            cand = _extract_dois(explicit_doi, text)
             if explicit_doi:
                 cand.add(_normalize_doi(explicit_doi))
-            if gold_doi in cand:
+            if gold_doi in cand or _url_matches_doi(url, gold_paper["doi"]):
                 return True, "doi"
 
         if gold_title and title:
