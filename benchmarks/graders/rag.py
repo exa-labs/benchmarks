@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import tiktoken
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 from harness.suite import Grade
 
@@ -196,12 +196,6 @@ class GroundednessResult(BaseModel):
         description="1-indexed citation numbers that contain the answer.",
     )
 
-    @model_validator(mode="after")
-    def _enforce_source_consistency(self) -> "GroundednessResult":
-        if self.groundedness != "UNGROUNDED" and not self.source_indices:
-            self.groundedness = "UNGROUNDED"
-        return self
-
 
 class GroundedRAGGrader(BaseLLMGrader):
     async def grade(
@@ -224,9 +218,9 @@ class GroundedRAGGrader(BaseLLMGrader):
         assert isinstance(grnd_result, GroundednessResult)
 
         score = 1.0 if corr_result.correctness == "CORRECT" else 0.0
-        grounded = 0.0 if grnd_result.groundedness == "UNGROUNDED" else 1.0
-
         matching_urls = self._extract_source_urls(grnd_result.source_indices, citations)
+        # A nonempty list of indices can still refer entirely to nonexistent citations.
+        groundedness = grnd_result.groundedness if matching_urls else "UNGROUNDED"
         num_citations = len(citations)
         citation_precision = float(len(matching_urls)) / num_citations if num_citations > 0 else 0.0
 
@@ -242,7 +236,7 @@ class GroundedRAGGrader(BaseLLMGrader):
         return Grade(
             scores={
                 "score": score,
-                "grounded": grounded,
+                "grounded": float(groundedness != "UNGROUNDED"),
                 "citation_precision": round(citation_precision, 3),
                 "avg_citation_tokens": round(avg_citation_tokens, 1),
                 "total_citation_tokens": total_citation_tokens,
@@ -250,7 +244,7 @@ class GroundedRAGGrader(BaseLLMGrader):
             details={
                 "correctness": corr_result.correctness,
                 "correctness_reasoning": corr_result.reasoning,
-                "groundedness": grnd_result.groundedness,
+                "groundedness": groundedness,
                 "groundedness_reasoning": grnd_result.reasoning,
                 "evidence": grnd_result.evidence,
                 "answer_source_urls": matching_urls,
@@ -270,6 +264,13 @@ class GroundedRAGGrader(BaseLLMGrader):
     async def _call_groundedness(
         self, question: str, expected_answer: str, citations: list[Citation]
     ) -> GroundednessResult:
+        if not citations:
+            return GroundednessResult(
+                evidence="NO EVIDENCE FOUND",
+                reasoning="No citations were retrieved.",
+                groundedness="UNGROUNDED",
+                source_indices=[],
+            )
         parts = [
             f"[{i}] URL: {c.url}\nTitle: {c.title}\n{c.text}"
             for i, c in enumerate(citations, start=1)
