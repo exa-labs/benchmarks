@@ -4,7 +4,7 @@ Scores search results against a single gold publication described by
 ``{doi, title}``. Each result is reduced to candidate publication identifiers and
 matched to the gold publication in priority order:
 
-1. DOI (explicit field, URL, or text)
+1. DOI (explicit field or URL, else text)
 2. Fuzzy title similarity (word-level Jaccard >= threshold)
 
 This makes heterogeneous searchers — academic APIs, general web search, or
@@ -76,9 +76,12 @@ class PaperRetrievalGrader:
         explicit_doi = str(result.metadata.get("doi", "")) if result.metadata else ""
 
         if gold_doi:
-            cand = _extract_dois(explicit_doi, url, text)
+            cand = _extract_dois(explicit_doi, url)
             if explicit_doi:
                 cand.add(_normalize_doi(explicit_doi))
+            # A result's text also holds the DOIs of the papers it cites, so it only
+            # identifies the result when nothing else does.
+            cand = cand or _extract_dois(text)
             if gold_doi in cand:
                 return True, "doi"
 

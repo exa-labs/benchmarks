@@ -21,10 +21,12 @@ from benchmarks import (
 )
 from benchmarks.graders.atlas import normalize as atlas_normalize
 from benchmarks.graders.base import JudgeSpend
+from benchmarks.graders.paper import PaperRetrievalGrader
 from data import loaders
 from data.sources import SourceError, csv_rows, fetch_verified, require_count
 from harness.llm.judge import JudgeOutputError, JudgeResponse
 from harness.llm.types import Usage
+from harness.searchers import SearchResult
 from harness.suite import Grade, Task
 
 
@@ -567,6 +569,23 @@ async def test_publication_grades_url_only_match_at_rank_two():
         "mrr": 0.5,
         "precision": 0.5,
     }
+
+
+@pytest.mark.parametrize(
+    ("url", "text", "is_match"),
+    [
+        # A different paper that cites the gold paper.
+        ("https://doi.org/10.5678/other", "References: 10.1234/abc", 0),
+        # Nothing but the text identifies the paper.
+        ("https://pubmed.example/1", "doi: 10.1234/abc", 1),
+        # The gold paper itself, citing others.
+        ("https://doi.org/10.1234/abc", "References: 10.5678/other", 1),
+    ],
+)
+def test_paper_grader_uses_text_doi_only_without_a_better_one(url, text, is_match):
+    result = SearchResult(url=url, title="Some title", text=text)
+    grade = PaperRetrievalGrader().grade(result, {"doi": "10.1234/abc", "title": "gold title"})
+    assert grade.scores == {"is_match": is_match}
 
 
 async def test_people_uses_shared_injected_judge():
