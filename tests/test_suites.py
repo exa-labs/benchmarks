@@ -298,6 +298,51 @@ def test_atlas_normalizes_scalars() -> None:
     assert atlas_normalize.normalize_date("N/A") == atlas_normalize.normalize_date("")
 
 
+def test_atlas_scale_words_are_part_of_a_number() -> None:
+    def value(text: str, name: str = "Revenue (USD)", criterion: str | None = None) -> str:
+        column = atlas_normalize.Column(name, "number", criterion)
+        return atlas_normalize.normalize_cell(column, text)
+
+    assert value("$1.2 million") == value("1,200,000") == value("1200 thousand")
+    assert value("$1.2 billion") == value("1,200 Million") == value("0.0012 trillion")
+    assert value("$1.2 million") != value("$1.2 billion")
+    assert value("$1.2 million") != value("1.2")
+    # A column that states its unit counts in it, whichever way the cell is written.
+    for name, criterion in [
+        ("Revenue (USD millions)", None),
+        ("Revenue", "Annual revenue in USD millions."),
+        ("Revenue", "Annual revenue in millions of dollars."),
+    ]:
+        assert value("1.2", name, criterion) == value("$1.2 million", name, criterion)
+        assert value("1,200", name, criterion) == value("$1.2 billion", name, criterion)
+        assert value("1.2", name, criterion) != value("$1.2 billion", name, criterion)
+    # An example of the wording does not change the unit.
+    example = "Accept 1.2 million for 1,200,000."
+    assert value("1.2 million", criterion=example) == value("1200000", criterion=example)
+
+
+async def test_atlas_grades_the_scale_of_a_number() -> None:
+    answer = {
+        "key_column": "Company",
+        "columns": [
+            {"name": "Company", "type": "text", "criterion": None},
+            {"name": "Funding (USD)", "type": "number", "criterion": None},
+        ],
+        "rows": [["Acme", "1,200,000"], ["Globex", "$1.2 million"], ["Initech", "2,500,000,000"]],
+    }
+    response = (
+        "| Company | Funding (USD) |\n|---|---|\n"
+        "| Acme | $1.2 million |\n"
+        "| Globex | $1.2 billion |\n"
+        "| Initech | $2.5 billion |\n"
+    )
+    grade = await get_suite("atlas").grade(Task("t", "q", answer), response, FakeJudge())
+
+    assert grade.scores["discovery_f1"] == 1.0
+    assert grade.scores["row_f1"] == pytest.approx(2 / 3)  # Globex is 1,000 times too high
+    assert grade.details["judge_calls"] == 0
+
+
 def test_atlas_record_decrypts_in_memory() -> None:
     gold = {
         "key_column": "Company",

@@ -66,7 +66,8 @@ The gold marks two things as unscored: whole rows, and single cells inside rows.
      supply stays unmatched.
 5. **Normalize values.**
    - **Numbers:** a cell must state exactly one number. `1,200` = `1200` and `5%` = `0.05`.
-     A column measured in percentage points keeps `4.1%` = `4.1`.
+     A column measured in percentage points keeps `4.1%` = `4.1`. `1.2 million` = `1200000`,
+     and = `1.2` in a column stated in millions, such as `Revenue (USD millions)`.
    - **Dates** keep their stated precision. `March 5, 2021` = `2021-03-05`, but `2021`
      never equals a full date.
    - **Text** is compared without case, punctuation, extra whitespace or list order. Other
