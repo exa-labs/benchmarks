@@ -79,9 +79,10 @@ The gold marks two things as unscored: whole rows, and single cells inside rows.
    - A value the gold lists as **rejected** scores 0.
    - A **number or date** cell must equal the gold value exactly after normalization.
    - A **text** cell scores 1 when it equals the gold after normalizing case, punctuation
-     and list order. Otherwise an LLM judge decides, following the column's grading
-     criterion. A judge 0 is confirmed by two more votes and the majority wins; a 1
-     stands.
+     and list order. Equivalent comparisons such as `x <= 5` and `x ≤ 5` match.
+     Different bounds such as `x < 5` and `x > 5` go to the LLM judge along with
+     other unequal pairs. The judge uses the column's grading criterion. A 0 gets two
+     more votes and the majority wins. A 1 stands.
    - A cell that fails against the gold value can still pass against one of the gold's
      **accepted alternates**.
 8. **Aggregate** the cell scores into the metrics above.

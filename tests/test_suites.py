@@ -298,6 +298,35 @@ def test_atlas_normalizes_scalars() -> None:
     assert atlas_normalize.normalize_date("N/A") == atlas_normalize.normalize_date("")
 
 
+def test_atlas_keeps_comparisons_in_text_cells() -> None:
+    equal = atlas_normalize.text_equivalent
+    assert not equal("p < 0.05", "p > 0.05")
+    assert not equal("x < 5", "x ≤ 5")
+    assert not equal("n != 0", "n = 0")
+    assert equal("x<=5", "X ≤ 5")
+    assert equal("x>=5", "X ≥ 5")
+    assert equal("n!=0", "N ≠ 0")
+    assert equal("Red, blue!", "blue and red")
+    assert equal("x<=-2", "x ≤ −2")
+    assert equal("A, <https://example.org/a-b>", "https://example.org/a-b, A")
+    assert equal("Name<a_b@example.org>", "Name a_b@example.org")
+
+
+async def test_atlas_sends_opposite_thresholds_to_the_judge() -> None:
+    answer = {
+        "key_column": "Device",
+        "columns": [{"name": "Device", "type": "text"}, {"name": "Rule", "type": "text"}],
+        "rows": [["A", "lag < 30 ms"]],
+    }
+    response = "| Device | Rule |\n|---|---|\n| A | lag > 30 ms |\n"
+    judge = FakeJudge({"idx_0": 0}, {"idx_0": 0}, {"idx_0": 0})
+    grade = await get_suite("atlas").grade(Task("t", "List the rules.", answer), response, judge)
+
+    assert grade.details["judge_calls"] == 3
+    assert grade.scores["row_f1"] == 0.0
+    assert grade.scores["discovery_f1"] == 1.0
+
+
 def test_atlas_record_decrypts_in_memory() -> None:
     gold = {
         "key_column": "Company",

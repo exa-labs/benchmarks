@@ -48,6 +48,7 @@ _MARKER_CHARACTER = re.compile(r"[\ue200-\ue2ff]")
 # A bare number that ends a sentence ("1995." before a citation marker).
 _NUMBER_WITH_PERIOD = re.compile(r"[-+\u2212]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\.")
 _MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\((https?://[^)\s]+)\)")
+_AUTOLINK = re.compile(r"<(https?://[^\s<>]+|[^\s<>@]+@[^\s<>@]+)>", re.IGNORECASE)
 
 
 def _split_row(line: str) -> list[str]:
@@ -357,7 +358,9 @@ def _judge_norm(text: str) -> str:
     # A sign before a number is part of the value; other dashes are presentation.
     text = re.sub(r"(?<![\w.])[-\u2212\u2010-\u2015](?=\d)", " minus ", text)
     text = re.sub(r"[\u2010-\u2015_-]", " ", text)
-    text = re.sub(r"[^\w\s%.]", " ", text)
+    text = text.replace("<=", "≤").replace(">=", "≥").replace("!=", "≠")
+    text = re.sub(r"([<>=≤≥≠])", r" \1 ", text)
+    text = re.sub(r"[^\w\s%.<>=≤≥≠]", " ", text)
     return re.sub(r"\s+", " ", text).strip().rstrip(".")
 
 
@@ -371,6 +374,9 @@ def text_equivalent(response: str, target: str) -> bool:
     missing-value markers."""
     if normalize_text(response) in _MISSING_VALUES and normalize_text(target) in _MISSING_VALUES:
         return True
+    # Strip Markdown autolink brackets before comparing operators or splitting lists.
+    response = _AUTOLINK.sub(r" \1 ", response)
+    target = _AUTOLINK.sub(r" \1 ", target)
     left, right = _judge_norm(response), _judge_norm(target)
     if not left or not right:
         return False
