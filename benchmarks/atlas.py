@@ -22,7 +22,7 @@ class Atlas(Suite):
     name = "atlas"
     description = "ATLAS: 547 wide research tasks answered as a table"
     primary_metric = "row_f1"
-    revision = f"{loaders.ATLAS_REVISION}+grader-v1"
+    revision = f"{loaders.ATLAS_REVISION}+grader-v2"
 
     def __init__(self) -> None:
         self._table_judge: TableJudge | None = None

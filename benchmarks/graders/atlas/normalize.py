@@ -215,6 +215,16 @@ _NUMBER = re.compile(
 _PERCENT_POINTS = re.compile(
     r"%|\bper ?cent(?:age)?s?\b|\b(?:rate|ratio|prevalence|turnout|share)\b", re.IGNORECASE
 )
+_SCALES = {
+    "thousand": Decimal(10**3),
+    "million": Decimal(10**6),
+    "billion": Decimal(10**9),
+    "trillion": Decimal(10**12),
+}
+_SCALE_WORD = re.compile(rf"\s*({'|'.join(_SCALES)})s?\b", re.IGNORECASE)
+_COLUMN_SCALE = re.compile(rf"({'|'.join(_SCALES)})s?\b", re.IGNORECASE)
+# "in millions", "in USD millions", "in billions of dollars", but not "e.g. 1.2 million".
+_CRITERION_SCALE = re.compile(rf"\bin\s+(?:[a-z$]+\s+)?({'|'.join(_SCALES)})s?\b", re.IGNORECASE)
 _NEGATION = re.compile(r"\b(?:no|not|never|cannot|can't|mustn't)\b", re.IGNORECASE)
 
 MONTH = (
@@ -257,11 +267,18 @@ def text_token(text: str) -> str:
     return _MISSING_TOKEN if normalized in _MISSING_VALUES else f"{_TEXT_TOKEN}{normalized}"
 
 
-def _number_value(text: str, percent_points: bool) -> Decimal | None:
+def column_scale(column: Column) -> Decimal:
+    """The unit a number column counts in: 1,000,000 for ``Revenue (USD millions)``, else 1."""
+    match = _COLUMN_SCALE.search(column.name) or _CRITERION_SCALE.search(column.criterion or "")
+    return _SCALES[match.group(1).lower()] if match else Decimal(1)
+
+
+def _number_value(text: str, percent_points: bool, scale: Decimal) -> Decimal | None:
     """The one number a cell states, as an exact decimal; ``None`` for anything else.
 
     A percent divides by 100 unless the column states percentages in points
-    (``percent_points``), where ``4.1%`` and ``4.1`` are the same value.
+    (``percent_points``), where ``4.1%`` and ``4.1`` are the same value. A scale word
+    counts: ``1.2 million`` is 1,200,000, or 1.2 in a column stated in millions (``scale``).
     """
     text = unicodedata.normalize("NFKC", str(text)).strip().replace("\u2212", "-")
     matches = list(_NUMBER.finditer(text))
@@ -278,12 +295,14 @@ def _number_value(text: str, percent_points: bool) -> Decimal | None:
         return None
     if is_percent and not percent_points:
         value /= Decimal(100)
+    if word := _SCALE_WORD.match(text, match.end()):
+        value *= _SCALES[word.group(1).lower()] / scale
     return value
 
 
-def normalize_number(text: str, percent_points: bool = False) -> str:
+def normalize_number(text: str, percent_points: bool = False, scale: Decimal = Decimal(1)) -> str:
     """Canonical token for a number cell; text that is not one number stays text."""
-    value = _number_value(text, percent_points)
+    value = _number_value(text, percent_points, scale)
     if value is None:
         return text_token(text)
     return f"{_NUMBER_TOKEN}{'0' if value == 0 else format(value.normalize(), 'f')}"
@@ -331,7 +350,7 @@ def normalize_cell(column: Column, text: str, *, key: bool = False) -> str:
             _PERCENT_POINTS.search(norm_column(column.name))
             or _PERCENT_POINTS.search(column.criterion or "")
         )
-        return normalize_number(text, percent_points)
+        return normalize_number(text, percent_points, column_scale(column))
     if column.type == "date":
         return normalize_date(text)
     return normalize_text(text)
